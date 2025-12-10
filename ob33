@@ -1,0 +1,1457 @@
+#define _CRT_SECURE_NO_WARNINGS 
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <ctype.h>
+
+#define MAX_NAZWA 100
+
+typedef struct {
+    char nazwa[MAX_NAZWA]; // nazwa pliku
+    char zn[3];            // format pliku (np. "P2")
+    int szer;             // szerokość obrazu
+    int wys;              // wysokość obrazu
+    int max;              // maksymalna wartość piksela
+    int** tab;            // wskaźnik na dwuwymiarową tablicę pikseli
+} obraz;
+
+/* Funkcje do zarządzania bazą obrazów */
+typedef struct {
+    obraz* tablica_obrazow; // dynamiczna tablica obrazów
+    int rozmiar_bazy;
+} baza_obrazow;
+
+/* Funkcja do zwalniania pamięci obrazu */
+void zwolnij_obraz(obraz* o) {
+    if (o->tab != NULL) {
+        for (int i = 0; i < o->szer; i++) {
+            free(o->tab[i]);
+        }
+        free(o->tab);
+        o->tab = NULL;
+    }
+}
+
+/* Funkcja do alokacji tablicy pikseli obrazu */
+int alokuj_tablice(obraz* o) {
+    o->tab = malloc(o->szer * sizeof(int*));
+    if (o->tab == NULL) return 0;
+    for (int i = 0; i < o->szer; i++) {
+        o->tab[i] = malloc(o->wys * sizeof(int));
+        if (o->tab[i] == NULL) {
+            for (int j = 0; j < i; j++) free(o->tab[j]);
+            free(o->tab);
+            o->tab = NULL;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Funkcja do odczytu liczby z ignorowaniem komentarzy */
+int czytaj_liczbe(FILE* f, int* wartosc) {
+    int c;
+    do {
+        c = fgetc(f);
+        if (c == '#') {
+            while ((c = fgetc(f)) != '\n' && c != EOF);
+        }
+        else {
+            ungetc(c, f);
+            break;
+        }
+    } while (1);
+    if (fscanf(f, "%d", wartosc) != 1) return 0;
+    return 1;
+}
+
+/* Funkcja do odczytu obrazu PGM ASCII */
+int odczyt_pgm(const char* nazwa, obraz* o) {
+    FILE* f = fopen(nazwa, "rt");
+    if (f == NULL) {
+        printf("nie mozna otworzyc pliku %s\n", nazwa);
+            return 0;
+    }
+    fscanf(f, "%s", o->zn);
+    if (strcmp(o->zn, "P2") != 0) {
+        printf("nieobslugiwany format: %s\n", o->zn);
+            fclose(f);
+        return 0;
+    }
+    if (!czytaj_liczbe(f, &o->szer) || !czytaj_liczbe(f, &o->wys) || !czytaj_liczbe(f, &o->max)) {
+        printf("blad odczytu rozmiaru lub max\n");
+            fclose(f);
+        return 0;
+    }
+    if (!alokuj_tablice(o)) {
+        printf("blad alokacji pamieci\n");
+            fclose(f);
+        return 0;
+    }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int val;
+            if (!czytaj_liczbe(f, &val)) {
+                printf("blad odczytu pikseli\n");
+                    zwolnij_obraz(o);
+                fclose(f);
+                return 0;
+            }
+            o->tab[j][i] = val;
+        }
+    }
+    fclose(f);
+    strncpy(o->nazwa, nazwa, MAX_NAZWA);
+    return 1;
+}
+
+/* Funkcja do zapisu obrazu PGM ASCII */
+int zapis_pgm(const char* nazwa, const obraz* o) {
+    FILE* f = fopen(nazwa, "w");
+    if (f == NULL) {
+        printf("nie mozna otworzyc pliku %s do zapisu\n", nazwa);
+            return 0;
+    }
+    fprintf(f, "%s\n ", o->zn);
+        fprintf(f, "%d %d\n", o->szer, o->wys);
+            fprintf(f, "%d\n", o->max);
+                for (int i = 0; i < o->wys; i++) {
+                    for (int j = 0; j < o->szer; j++) {
+                        fprintf(f, "%d ", o->tab[j][i]);
+                    }
+                    fprintf(f, "\n");
+                }
+    fclose(f);
+    return 1;
+}
+
+/* Funkcja do wyświetlenia obrazu w konsoli */
+void pokaz(const obraz* o) {
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            printf("%3d ", o->tab[j][i]);
+        }
+        printf("\n");
+    }
+}
+
+/* Funkcja do obrotu obrazu o 90, 180, 270 stopni */
+void obrot(obraz* o, int stopnie) {
+    int k = (stopnie / 90) % 4;
+    int nowa_szer = o->wys;
+    int nowa_wys = o->szer;
+
+    int** tmp = malloc(nowa_szer * sizeof(int*));
+    for (int i = 0; i < nowa_szer; i++) {
+        tmp[i] = malloc(nowa_wys * sizeof(int));
+    }
+
+    if (k == 1) {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[o->szer - 1 - y][x];
+            }
+        }
+    }
+    else if (k == 2) {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[o->szer - 1 - x][o->wys - 1 - y];
+            }
+        }
+    }
+    else if (k == 3) {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[y][o->wys - 1 - x];
+            }
+        }
+    }
+    else {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[x][y];
+            }
+        }
+    }
+    zwolnij_obraz(o);
+    o->tab = tmp;
+    int tmp_szer = o->szer;
+    o->szer = o->wys;
+    o->wys = tmp_szer;
+}
+
+/* Funkcja do obliczania histogramu i statystyk */
+void histogram_i_statystyki(const obraz* o, const char* filename) {
+    int counts[256] = { 0 };
+    int suma = 0, max = 0, min = 255;
+    int licznik = o->szer * o->wys;
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int val = o->tab[j][i];
+            counts[val]++;
+            suma += val;
+            if (val > max) max = val;
+            if (val < min) min = val;
+        }
+    }
+    int srednia = suma / licznik;
+    printf("srednia: %d, max: %d, min: %d\n", srednia, max, min);
+        FILE * f = fopen(filename, "w");
+    if (f == NULL) {
+        printf("blad zapisu do pliku %s\n", filename);
+            return;
+    }
+    fprintf(f, "odcien,ilosc\n");
+        for (int i = 0; i <= 255; i++) {
+            fprintf(f, "%d,%d\n", i, counts[i]);
+        }
+    fclose(f);
+    printf("histogram zapisano do %s\n", filename);
+}
+
+/* Funkcja do obliczania statystyk (srednia, max, min) */
+void oblicz_statystyki(const obraz* o, int* sr, int* max, int* min) {
+    long long suma = 0;
+    *max = o->tab[0][0];
+    *min = o->tab[0][0];
+    int licznik = o->szer * o->wys;
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int val = o->tab[j][i];
+            suma += val;
+            if (val > *max) *max = val;
+            if (val < *min) *min = val;
+        }
+    }
+    *sr = suma / licznik;
+}
+
+/* Funkcje do odbicia osi pionowej i poziomej */
+void odbicie_pionowe(obraz* o) {
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer / 2; j++) {
+            int tmp = o->tab[j][i];
+            o->tab[j][i] = o->tab[o->szer - 1 - j][i];
+            o->tab[o->szer - 1 - j][i] = tmp;
+        }
+    }
+}
+
+void odbicie_poziome(obraz* o) {
+    for (int i = 0; i < o->wys / 2; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int tmp = o->tab[j][i];
+            o->tab[j][i] = o->tab[j][o->wys - 1 - i];
+            o->tab[j][o->wys - 1 - i] = tmp;
+        }
+    }
+}
+
+/* Funkcja do dodania szumu "pieprz i sól" */
+void dodaj_szum(obraz* o, double p) {
+    srand(time(NULL));
+    int liczba_pikseli = o->szer * o->wys;
+    int ile = (int)(liczba_pikseli * p);
+    for (int k = 0; k < ile; k++) {
+        int x = rand() % o->szer;
+        int y = rand() % o->wys;
+        o->tab[x][y] = rand() % 256;
+    }
+    printf("dodano szum\n");
+}
+
+/* Funkcja do filtra medianowego 3x3 */
+void filtr_medianowy(obraz* o) {
+    int** tmp = malloc(o->szer * sizeof(int*));
+    for (int i = 0; i < o->szer; i++) {
+        tmp[i] = malloc(o->wys * sizeof(int));
+    }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int lista[9];
+            int count = 0;
+            for (int y = i - 1; y <= i + 1; y++) {
+                for (int x = j - 1; x <= j + 1; x++) {
+                    if (x >= 0 && x < o->szer && y >= 0 && y < o->wys) {
+                        lista[count++] = o->tab[x][y];
+                    }
+                }
+            }
+            // sortowanie listy
+            for (int m = 0; m < count - 1; m++) {
+                for (int n = m + 1; n < count; n++) {
+                    if (lista[n] < lista[m]) {
+                        int tmp = lista[m];
+                        lista[m] = lista[n];
+                        lista[n] = tmp;
+                    }
+                }
+            }
+            o->tab[j][i] = lista[count / 2];
+        }
+    }
+    for (int i = 0; i < o->szer; i++) free(tmp[i]);
+    free(tmp);
+}
+
+/* Funkcja do filtra Gaussa 3x3 */
+void filtr_gauss(obraz* o) {
+    int kernel[3][3] = {
+        {1,2,1},
+        {2,4,2},
+        {1,2,1}
+    };
+    int suma_wa = 16;
+    int** tmp = malloc(o->szer * sizeof(int*));
+    for (int i = 0; i < o->szer; i++) {
+        tmp[i] = malloc(o->wys * sizeof(int));
+    }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int suma = 0;
+            for (int y = -1; y <= 1; y++) {
+                for (int x = -1; x <= 1; x++) {
+                    int xx = j + x;
+                    int yy = i + y;
+                    if (xx >= 0 && xx < o->szer && yy >= 0 && yy < o->wys) {
+                        suma += o->tab[xx][yy] * kernel[y + 1][x + 1];
+                    }
+                }
+            }
+            tmp[j][i] = suma / suma_wa;
+        }
+    }
+    for (int i = 0; i < o->szer; i++) free(o->tab[i]);
+    free(o->tab);
+    o->tab = tmp;
+}
+
+/* Funkcja do menu głównego */
+void wyswietl_menu() {
+    printf("\n--- MENU ---\n");
+    printf("1 - odczyt obraz z pliku i dodanie do bazy\n");
+        printf("2 - wyswietl listę obrazow\n");
+            printf("3 - wybierz obraz do operacji\n");
+                printf("4 - usun obraz z bazy\n");
+                    printf("0 - zakoncz\n ");
+                        printf("Wpisz opcję: \n");
+}
+
+/* Funkcja do bezpiecznego odczytu liczby całkowitej */
+int bezpieczne_odczyt_int(const char* prompt) {
+    int wartosc;
+    char buf[256];
+    while (1) {
+        printf("%s", prompt);
+        if (fgets(buf, sizeof(buf), stdin) != NULL) {
+            int i = 0;
+            while (isspace(buf[i])) i++;
+            if (buf[i] == '-' || buf[i] == '+') i++;
+            int czy_blad = 0;
+            while (isdigit(buf[i])) {
+                i++;
+            }
+            if (buf[i] != '\n' && buf[i] != '\0') {
+                printf("niepoprawne dane. sprobuj ponownie\n ");
+                    continue;
+            }
+            if (sscanf(buf, "%d", &wartosc) != 1) {
+                printf("niepoprawne dane. sprobuj ponownie\n ");
+                    continue;
+            }
+            return wartosc;
+        }
+    }
+}
+
+/* Funkcja do dodania obrazu do bazy */
+void dodaj_obraz_do_bazy(baza_obrazow* baza, obraz o) {
+    // realokacja tablicy obrazów (zwiększenie rozmiaru)
+    obraz* temp = realloc(baza->tablica_obrazow, (baza->rozmiar_bazy + 1) * sizeof(obraz));
+    if (temp != NULL) {
+        baza->tablica_obrazow = temp;
+        baza->tablica_obrazow[baza->rozmiar_bazy] = o;
+        baza->rozmiar_bazy++;
+        printf("obraz dodany do bazy, aktualny rozmiar: %d\n", baza->rozmiar_bazy);
+    }
+    else {
+        printf("bład alokacji pamięci\n ");
+    }
+}
+
+/* Funkcja do wyświetlenia listy obrazów w bazie */
+void wyswietl_liste_obrazow(const baza_obrazow* baza) {
+    printf("lista obrazow:\n");
+    for (int i = 0; i < baza->rozmiar_bazy; i++) {
+        printf("%d: %s\n", i, baza->tablica_obrazow[i].nazwa);
+    }
+}
+
+/* Funkcja do wybrania obrazu z bazy */
+int wybierz_obraz(const baza_obrazow* baza) {
+    if (baza->rozmiar_bazy == 0) {
+        printf("baza jest pusta\n");
+            return -1;
+    }
+    int index = bezpieczne_odczyt_int("podaj indeks obrazu: ");
+    if (index < 0 || index >= baza->rozmiar_bazy) {
+        printf("niepoprawny indeks\n");
+            return -1;
+    }
+    return index;
+}
+
+/* Funkcja do usunięcia obrazu z bazy */
+void usun_obraz(baza_obrazow* baza, int index) {
+    if (index < 0 || index >= baza->rozmiar_bazy) {
+        printf("niepoprawny indeks\n");
+            return;
+    }
+    // zwolnij pamięć pikseli obrazu
+    zwolnij_obraz(&baza->tablica_obrazow[index]);
+    // zastąp usuwany obraz ostatnim (by nie zostawiać dziur)
+    if (index != baza->rozmiar_bazy - 1) {
+        baza->tablica_obrazow[index] = baza->tablica_obrazow[baza->rozmiar_bazy - 1];
+    }
+    // realokacja tablicy obrazów
+    if (baza->rozmiar_bazy > 1) {
+        obraz* temp = realloc(baza->tablica_obrazow, (baza->rozmiar_bazy - 1) * sizeof(obraz));
+        if (temp != NULL) {
+            baza->tablica_obrazow = temp;
+        }
+        else {
+            printf("bład realokacji pamieci podczas usuwania\n ");
+        }
+    }
+    baza->rozmiar_bazy--;
+    printf("obraz usuniety, rozmiar bazy: %d\n", baza->rozmiar_bazy);
+}
+
+/* Funkcja do operacji na wybranym obrazie (np. zapis, negatyw, rotacja, itp.) */
+void operacje_na_obrazie(baza_obrazow* baza, int index) {
+    if (index < 0 || index >= baza->rozmiar_bazy) {
+        printf("niepoprawny indeks\n");
+            return;
+    }
+    int opcja;
+    printf("wybierz operację:\n");
+    printf("1 - zapisz obraz do pliku\n");
+        printf("2 - negatyw obrazu\n");
+            printf("3 - obroć obraz\n ");
+                printf("4 - wyswietl obraz\n");
+                    printf("5 - histogram i statystyki\n ");
+                        printf("6 - odbicie osi pionowej\n");
+                            printf("7 - odbicie osi poziomej\n");
+                                printf("8 - dodaj szum\n");
+                                    printf("9 - filtr medianowy 3x3\n");
+                                        printf("10 - filtr Gaussa 3x3\n");
+                                            printf("0 - powrot\n");
+                                                opcja = bezpieczne_odczyt_int("wpisz opcję: ");
+
+    obraz * o = &baza->tablica_obrazow[index];
+
+    switch (opcja) {
+    case 1: {
+        char nazwa_pliku[MAX_NAZWA];
+        printf("podaj nazwę pliku do zapisu:\n");
+        scanf("%s", nazwa_pliku);
+        if (zapis_pgm(nazwa_pliku, o))
+            printf("zapisano obraz do %s\n", nazwa_pliku);
+        else
+                printf("bład zapisu pliku\n");
+                    break;
+    }
+    case 2: {
+        for (int i = 0; i < o->szer; i++) {
+            for (int j = 0; j < o->wys; j++) {
+                o->tab[i][j] = o->max - o->tab[i][j];
+            }
+        }
+        printf("obraz w negatywie\n");
+            pokaz(o);
+        break;
+    }
+    case 3: {
+        int kat;
+        kat = bezpieczne_odczyt_int("podaj kat obrotu (90, 180, 270): ");
+        if (kat != 90 && kat != 180 && kat != 270) {
+            printf("nieprawidlowy kat\n");
+                break;
+        }
+        obrot(o, kat);
+        printf("obraz po obrocie:\n");
+        pokaz(o);
+        break;
+    }
+    case 4: {
+        printf("aktualny obraz:\n");
+        pokaz(o);
+        break;
+    }
+    case 5: {
+        int sr, max, min;
+        oblicz_statystyki(o, &sr, &max, &min);
+        printf("srednia: %d, max: %d, min: %d\n", sr, max, min);
+            char filename[MAX_NAZWA];
+        printf("podaj nazwę pliku csv: ");
+        scanf("%s", filename);
+        histogram_i_statystyki(o, filename);
+        break;
+    }
+    case 6: {
+        odbicie_pionowe(o);
+        printf("obraz odbity osi pionowej:\n");
+        pokaz(o);
+        break;
+    }
+    case 7: {
+        odbicie_poziome(o);
+        printf("obraz odbity osi poziomej:\n");
+        pokaz(o);
+        break;
+    }
+    case 8: {
+        double p;
+        printf("podaj prawdopodobienstwo szumu (np. 0.05): ");
+        if (scanf("%lf", &p) != 1) {
+            printf("niepoprawne dane\n");
+                while (getchar() != '\n');
+            break;
+        }
+        dodaj_szum(o, p);
+        printf("obraz po dodaniu szumu:\n");
+        pokaz(o);
+        break;
+    }
+    case 9: {
+        filtr_medianowy(o);
+        printf("obraz po filtrze medianowym:\n");
+        pokaz(o);
+        break;
+    }
+    case 10: {
+        filtr_gauss(o);
+        printf("obraz po filtrze Gaussa:\n");
+        pokaz(o);
+        break;
+    }
+    case 0:
+        printf("powrot do głównego menu\n");
+            break;
+    default:
+        printf("nieznana opcja\n");
+    }
+}
+
+/* Funkcja główna */
+int main() {
+    baza_obrazow baza = { NULL, 0 };
+    int zakoncz = 0;
+    while (!zakoncz) {
+        wyswietl_menu();
+        int opcja = bezpieczne_odczyt_int("");
+        switch (opcja) {
+        case 1: {
+            // odczyt obrazu z pliku i dodanie do bazy
+            char nazwa_pliku[MAX_NAZWA];
+            printf("podaj nazwę pliku do odczytu: ");
+            scanf("%s", nazwa_pliku);
+            obraz nowy_obraz;
+            nowy_obraz.tab = NULL;
+            if (odczyt_pgm(nazwa_pliku, &nowy_obraz)) {
+                dodaj_obraz_do_bazy(&baza, nowy_obraz);
+            }
+            else {
+                printf("bład odczytu obrazu\n");
+            }
+            break;
+        }
+        case 2: {
+            // wyświetlenie listy obrazów
+            wyswietl_liste_obrazow(&baza);
+            break;
+        }
+        case 3: {
+            // wybierz obraz i operacje
+            int index = wybierz_obraz(&baza);
+            if (index != -1) {
+                operacje_na_obrazie(&baza, index);
+            }
+            break;
+        }
+        case 4: {
+            // usunięcie obrazu
+            int index = wybierz_obraz(&baza);
+            if (index != -1) {
+                usun_obraz(&baza, index);
+            }
+            break;
+        }
+        case 0: {
+            // zakończenie
+            for (int i = 0; i < baza.rozmiar_bazy; i++) {
+                zwolnij_obraz(&baza.tablica_obrazow[i]);
+            }
+            free(baza.tablica_obrazow);
+            printf("koniec programu\n");
+                return 0;
+        }
+        default:
+            printf("nieznana opcja\n");
+        }
+    }
+    return 0;
+}
+
+*/
+
+/* 1. Funkcja do wygenerowania kwadratu z przekątnymi na biało, bokami na szaro, resztą na czarno / void generuj_kwadrat(obraz o, int bok) { o->szer = bok; o->wys = bok; strcpy(o->zn, "P2"); o->max = 255; o->tab = NULL; if (!alokuj_tablice(o)) { printf("Błąd alokacji pamięci do kwadratu "); return; } for (int i = 0; i < o->wys; i++) { for (int j = 0; j < o->szer; j++) { if (i == j || i + j == o->szer - 1) { o->tab[j][i] = o->max; // przekątne na biało } else if (i == 0 || j == 0 || i == o->wys - 1 || j == o->szer - 1) { o->tab[j][i] = 128; // boki na szaro } else { o->tab[j][i] = 0; // reszta czarna } } } }
+
+/* 2. Funkcja do wygenerowania szachownicy o wymiarach x na x / void generuj_schachownice(obraz o, int x) { o->szer = x; o->wys = x; strcpy(o->zn, "P2"); o->max = 255; o->tab = NULL; if (!alokuj_tablice(o)) { printf("Błąd alokacji pamięci do szachownicy "); return; } for (int i = 0; i < o->wys; i++) { for (int j = 0; j < o->szer; j++) { if ((i + j) % 2 == 0) o->tab[j][i] = o->max; // biały else o->tab[j][i] = 0; // czarny } } }
+
+/* 3. Funkcja do dodania do bazy obrazu z paskami od białego do czarnego poziomo / void generuj_paski_biale_do_czarne(baza_obrazow baza, int szer, int wysokosc, int paski) { obraz o; o.szer = szer; o.wys = wysokosc; strcpy(o.zn, "P2"); o.max = 255; o.tab = NULL; if (!alokuj_tablice(&o)) { printf("Błąd alokacji pamięci do pasków "); return; } int szer_paska = o.szer / paski; for (int i = 0; i < o->wys; i++) { for (int j = 0; j < o->szer; j++) { int indeks_paska = j / szer_paska; o.tab[j][i] = (indeks_paska % 2 == 0) ? o.max : 0; // biały lub czarny } } dodaj_obraz_do_bazy(baza, o); }
+
+/* 4. Funkcja do tworzenia obrazu z odwróconymi paskami od czarnego do białego / void generuj_odwrotne_paski(baza_obrazow baza, int szer, int wysokosc, int paski) { obraz o; o.szer = szer; o.wys = wysokosc; strcpy(o.zn, "P2"); o.max = 255; o.tab = NULL; if (!alokuj_tablice(&o)) { printf("Błąd alokacji pamięci do odwróconych pasków "); return; } int szer_paska = o.szer / paski; for (int i = 0; i < o->wys; i++) { for (int j = 0; j < o->szer; j++) { int indeks_paska = j / szer_paska; o.tab[j][i] = (indeks_paska % 2 == 0) ? 0 : o.max; // czarny lub biały } } dodaj_obraz_do_bazy(baza, o); }
+
+/* 5. Funkcja do generowania losowego obrazu o podanych wymiarach / void generuj_losowy_obraz(baza_obrazow baza, int szer, int wysokosc) { obraz o; o.szer = szer; o.wys = wysokosc; strcpy(o.zn, "P2"); o.max = 255; o.tab = NULL; if (!alokuj_tablice(&o)) { printf("Błąd alokacji pamięci do losowego obrazu "); return; } srand(time(NULL)); for (int i = 0; i < o.wys; i++) { for (int j = 0; j < o.szer; j++) { o.tab[j][i] = rand() % (o.max + 1); } } dodaj_obraz_do_bazy(baza, o); }
+
+/* 6. Funkcja do wygenerowania obrazu z 1/4 białej (po kolei) i resztą czarna / void generuj_1_4_biala_reszta_czarna(baza_obrazow baza, int szer, int wysokosc) { if (szer != wysokosc) { printf("Wymiar musi być kwadratem "); return; } obraz o; o.szer = szer; o.wys = wysokosc; strcpy(o.zn, "P2"); o.max = 255; o.tab = NULL; if (!alokuj_tablice(&o)) { printf("Błąd alokacji pamięci "); return; } int total_pixels = szer * wysokosc; int liczba_bialych = total_pixels / 4; // 1/4 int count_bialych = 0; for (int i = 0; i < o.wys; i++) { for (int j = 0; j < o.szer; j++) { int idx = i * o.szer + j; if (idx < liczba_bialych) { o.tab[j][i] = o.max; // białe } else { o.tab[j][i] = 0; // czarne } } } dodaj_obraz_do_bazy(&baza_obrazow, o); }
+
+/* 7. Funkcja do wygenerowania obrazu z 1/3 białej (po kolei), reszta czarna / void generuj_1_3_biala_reszta_czarna(baza_obrazow baza, int szer, int wysokosc) { if (szer != wysokosc) { printf("Wymiar musi być kwadratem "); return; } obraz o; o.szer = szer; o.wys = wysokosc; strcpy(o.zn, "P2"); o.max = 255; o.tab = NULL; if (!alokuj_tablice(&o)) { printf("Błąd alokacji pamięci "); return; } int total_pixels = szer * wysokosc; int liczba_bialych = total_pixels / 3; // 1/3 for (int i = 0; i < o.wys; i++) { for (int j = 0; j < o.szer; j++) { int idx = i * o.szer + j; if (idx < liczba_bialych) { o.tab[j][i] = o.max; // białe } else { o.tab[j][i] = 0; // czarne } } } dodaj_obraz_do_bazy(&baza_obrazow, o); }
+
+8. Funkcja do generowania obrazu z poziomymi pasami od jasnych do ciemnych / void generuj_pasy_poziome_biale_czarne(baza_obrazow* baza, int szer, int wysokosc, int paski) {
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji pamięci do pasów "); return; }
+    int szer_paska = o.wys / paski;
+    for (int i = 0; i < o.wys; i++) {
+        int odcień = (i / szer_paska) * (o.max / (paski - 1));
+        for (int j = 0; j < o.szer; j++) {
+            o.tab[j][i] = odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+} */
+// wersja zakomentowana
+
+/* 9. Funkcja do generowania obrazu z diagonalnymi pasami od białego do czarnego / void generuj_diagonale_biale_czarne(baza_obrazow* baza, int szer, int wysokosc) {
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji pamięci do diagonali "); return; }
+    for (int i = 0; i < o.wys; i++) {
+        for (int j = 0; j < o.szer; j++) {
+            if (i == j || i + j == o.szer - 1) {
+                o.tab[j][i] = o.max; // główna przekątna
+            } else if (i - j == o.wys/2 || j - i == o.szer/2) {
+                o.tab[j][i] = 128; // linie środkowe
+            } else {
+                o.tab[j][i] = 0;
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+} */
+// wersja zakomentowana
+
+/* 10. Funkcja do generowania obrazu z koncentrycznymi okręgami / void generuj_okregi(baza_obrazow* baza, int szer, int wysokosc) {
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji okręgów "); return; }
+    int srodek_x = o.szer / 2;
+    int srodek_y = o.wys / 2;
+    int max_promien = (o.szer < o.wys ? o.szer : o.wys) / 2;
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int dx = j - srodek_x;
+            int dy = i - srodek_y;
+            int promien = (int)sqrt(dx*dx + dy*dy);
+            int odcień = (promien * o.max) / max_promien;
+            if (promien <= max_promien) {
+                o.tab[j][i] = odcień;
+            } else {
+                o.tab[j][i] = 0;
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+} */
+// wersja zakomentowana
+
+/* 11. Funkcja do generowania obrazu z falami sinusoidalnymi / void generuj_fale_sinusoidalne(baza_obrazow* baza, int szer, int wysokosc) {
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji fal "); return; }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            double val = (sin(j * 0.1) + 1) * (o.max / 2);
+            o.tab[j][i] = (int)val;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+} */
+// wersja zakomentowana
+
+/* 12. Funkcja do generowania obrazu z gradientem poziomym od czerni do bieli / void generuj_gradient_poziomy(baza_obrazow* baza, int szer, int wysokosc) {
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji gradientu "); return; }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            o.tab[j][i] = (j * o.max) / o.szer;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+} */
+// wersja zakomentowana
+
+/* 13. Funkcja do generowania obrazu z losowymi plamami o różnych odcieniach / void generuj_losowe_plamy(baza_obrazow* baza, int szer, int wysokosc, int liczba_plam) {
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji plam "); return; }
+    // wypełnij całość czarnym
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            o.tab[j][i] = 0;
+        }
+    }
+    srand(time(NULL));
+    for (int p = 0; p < liczba_plam; p++) {
+        int x = rand() % o->szer;
+        int y = rand() % o->wys;
+        int promien = rand() % (o->szer / 4) + 1;
+        int odcień = rand() % (o->max + 1);
+        // rysuj plamę
+        for (int i = -promien; i <= promien; i++) {
+            for (int j = -promien; j <= promien; j++) {
+                int xx = x + j;
+                int yy = y + i;
+                if (xx >= 0 && xx < o->szer && yy >= 0 && yy < o->wys) {
+                    if (i*i + j*j <= promien*promien) {
+                        o.tab[xx][yy] = odcień;
+                    }
+                }
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+} */
+// wersja zakomentowana
+
+/* 14. Funkcja do generowania obrazu z losowymi kolorami (odcieniami szarości i koloru) / void generuj_losowa_zielen_biel(c baza_obrazow* baza, int szer, int wysokosc) {
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji "); return; }
+    srand(time(NULL));
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int odcien_szary = rand() % o.max;
+            int kolor = rand() % 3;
+            if (kolor == 0) {
+                o.tab[j][i] = odcien_szary; // szary
+            } else if (kolor == 1) {
+                o.tab[j][i] = (rand() % 100 < 80) ? 128 : o.max; // zielony odcien (symulacja)
+            } else {
+                o.tab[j][i] = o.max; // biały
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+} */
+// wersja zakomentowana
+
+/* 15. Funkcja do generowania obrazu z losowymi odcieniami z zakresem / void generuj_losowe_odcienie(baza_obrazow* baza, int szer, int wysokosc, int odcien_min, int odcien_max) {
+    if (odcien_min < 0 || odcien_max > 255 || odcien_min > odcien_max) {
+        printf("Niepoprawny zakres odcieni
+");
+        return;
+    }
+    obraz o;
+    o.szer = szer;
+    o.wys = wysokosc;
+    strcpy(o.zn, "P2");
+    o.max = 255;
+    o.tab = NULL;
+    if (!alokuj_tablice(&o)) { printf("Błąd alokacji "); return; }
+    srand(time(NULL));
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            o.tab[j][i] = odcien_min + rand() % (odcien_max - odcien_min + 1);
+        }
+    }
+    dodaj_obraz_do_bazy(baza, o);
+}
+// 16. Wypełnij obraz gradientem od czerni do bieli pionowo
+/*
+void generuj_gradient_pionowy(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    for (int i=0; i<o->wys; i++) {
+        int odcień = (i * o->max) / o->wys;
+        for (int j=0; j<o->szer; j++) {
+            o->tab[j][i]=odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 17. Wygeneruj obraz z losowymi kolorami RGB (symulacja)
+ /*
+void generuj_losowe_kolory(obraz* o, int szer, int wysokosc) {
+    // To wymaga zmiany struktury, jeśli chcesz trójkanałowe, ale dla prostoty można symulować
+    // np. zapisując odcienie szarości z różnymi odchyleniami.
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max=255;
+    o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    srand(time(NULL));
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            o->tab[j][i]=rand()%o->max; // symulacja
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 18. Wygeneruj obraz z poziomym gradientem od czerwonego do niebieskiego (symulacja)
+ /*
+void generuj_gradient_czerwony_niebieski(obraz* o, int szer, int wysokosc) {
+    // Dla P2 to tylko odcienie szarości, można symulować
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    for (int i=0; i<o->wys; i++) {
+        int odcień=(i*o->max)/o->wys;
+        for (int j=0; j<o->szer; j++) {
+            o->tab[j][i]=odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 19. Obraz z losowymi kształtami (kółka, kwadraty) w różnych miejscach
+/*
+void generuj_kolka_i_kwadraty(obraz* o, int szer, int wysokosc, int ilosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    for (int i=0; i<o->wys; i++)
+        for (int j=0; j<o->szer; j++)
+            o->tab[j][i]=0;
+    srand(time(NULL));
+    for (int p=0; p<ilosc; p++) {
+        int x=rand()%szer;
+        int y=rand()%wysokosc;
+        int r=rand()%20+5;
+        for (int i=-r; i<=r; i++) {
+            for (int j=-r; j<=r; j++) {
+                int xx=x+j, yy=y+i;
+                if (xx>=0 && xx<szer && yy>=0 && yy<wysokosc) {
+                    if (i*i + j*j <= r*r)
+                        o->tab[xx][yy]=o->max;
+                }
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 20. Generuj obraz z gradientem diagonalnym od czerni do bieli
+/*
+void generuj_gradient_diagonalny(obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    int max_d=(szer>wysokosc? szer:wysokosc);
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            int odcień=(i+j)*o->max/(szer+wysokosc);
+            o->tab[j][i]=odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 21. Obraz z poziomymi pasami od czerni do bieli (pasy powoli rozjaśniające się)
+/*
+void generuj_pasy_poziome_biale_czarne(obraz* o, int szer, int wysokosc, int paski) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    int szer_paska = o->wys/paski;
+    for (int i=0; i<o->wys; i++) {
+        int odcień = (i/szer_paska)*(o->max/(paski-1));
+        for (int j=0; j<o->szer; j++) {
+            o->tab[j][i]=odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 22. Obraz z koncentrycznymi okręgami z odcieniami szarości
+/*
+void generuj_okregi_szare(obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    int srodek_x=szer/2, srodek_y=wysokosc/2;
+    int max_r=(szer<wysokosc ? szer:wysokosc)/2;
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            int dx=j-srodek_x;
+            int dy=i-srodek_y;
+            int promien=(int)sqrt(dx*dx+dy*dy);
+            int odcien=promien*o->max/max_r;
+            if (promien<=max_r)
+                o->tab[j][i]=odcien;
+            else
+                o->tab[j][i]=0;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 23. Obraz z falami sinusoidalnymi z różnymi amplitudami
+/*
+void generuj_fale_sinusoidalne_z_amp(obraz* o, int szer, int wysokosc, double amplitude) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            double val = (sin(j*0.2)*amplitude + 1) * (o->max/2);
+            o->tab[j][i]=(int)val;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 24. Obraz z gradientem od czerwonego do zielonego (symulacja)
+ /*
+void generuj_gradient_czerwony_zielony(obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    for (int i=0; i<o->wys; i++) {
+        int odcień = (i * o->max) / o->wys;
+        for (int j=0; j<o->szer; j++) {
+            o->tab[j][i]=odcień; // symulacja
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 25. Obraz z losowymi odcieniami szarości i kolorów (symulacja)
+ /*
+void generuj_losowe_kolory_obraz(obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    srand(time(NULL));
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            o->tab[j][i]=rand()%o->max; // symulacja
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+26. Generuj obraz z pionowymi pasami od czerni do bieli
+/*
+void generuj_pasy_pionowe_biale_czarne(obraz* o, int szer, int wysokosc, int paski) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    int szer_paska = o->szer/paski;
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            int odcień = (j/szer_paska)*(o->max/(paski-1));
+            o->tab[j][i]=odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 27. Generuj obraz z nakładającymi się gradientami od lewej do prawej
+/*
+void generuj_nakladajace_gradienty(obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            int odcień = ((j + i) * o->max) / (szer + wysokosc);
+            o->tab[j][i]=odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 28. Generuj obraz z losowymi punktami (gwiazdy na tle)
+/*
+void generuj_gwiazdki(obraz* o, int szer, int wysokosc, int ilosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    // Tło czarne
+    for (int i=0; i<o->wys; i++)
+        for (int j=0; j<o->szer; j++)
+            o->tab[j][i]=0;
+    srand(time(NULL));
+    for (int p=0; p<ilosc; p++) {
+        int x=rand()%szer;
+        int y=rand()%wysokosc;
+        o->tab[x][y]=o->max; // gwiazda
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 29. Generuj obraz z prostokątami różnych rozmiarów i kolorów
+/*
+void generuj_prostokaty(obraz* o, int szer, int wysokosc, int ilosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    // Tło jasne
+    for (int i=0; i<o->wys; i++)
+        for (int j=0; j<o->szer; j++)
+            o->tab[j][i]=o->max/2;
+    srand(time(NULL));
+    for (int p=0; p<ilosc; p++) {
+        int x=rand()%(szer-10);
+        int y=rand()%(wysokosc-10);
+        int w=rand()%20+5;
+        int h=rand()%20+5;
+        int kolor=rand()%o->max;
+        for (int i=y; i<y+h && i<wysokosc; i++) {
+            for (int j=x; j<x+w && j<szer; j++) {
+                o->tab[j][i]=kolor;
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 30. Generuj obraz z cętkami o różnych rozmiarach i kolorach
+/*
+void generuj_czasteczki(obraz* o, int szer, int wysokosc, int ilosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    // Tło ciemne
+    for (int i=0; i<o->wys; i++)
+        for (int j=0; j<o->szer; j++)
+            o->tab[j][i]=o->max/4;
+    srand(time(NULL));
+    for (int p=0; p<ilosc; p++) {
+        int x=rand()%szer;
+        int y=rand()%wysokosc;
+        int r=rand()%10+2;
+        int kolor=rand()%o->max;
+        for (int i=-r; i<=r; i++) {
+            for (int j=-r; j<=r; j++) {
+                int xx=x+j, yy=y+i;
+                if (xx>=0 && xx<szer && yy>=0 && yy<wysokosc) {
+                    if (i*i + j*j <= r*r)
+                        o->tab[xx][yy]=kolor;
+                }
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 31. Generuj obraz z spiralą
+/*
+void generuj_spirala(obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    // Tło
+    for (int i=0; i<o->wys; i++)
+        for (int j=0; j<o->szer; j++)
+            o->tab[j][i]=0;
+    int x=szer/2, y=wysokosc/2;
+    int krok=1;
+    int kierunek=0; // 0-prawo,1-dół,2-lewo,3-góra
+    int odcień=0;
+    while (krok<szer/2 && odcień<o->max) {
+        for (int i=0; i<krok; i++) {
+            if (kierunek==0) o->tab[x+i][y]=odcień;
+            if (kierunek==1) o->tab[x][y+i]=odcień;
+            if (kierunek==2) o->tab[x-i][y]=odcień;
+            if (kierunek==3) o->tab[x][y-i]=odcień;
+        }
+        if (kierunek==0 || kierunek==2) x+=krok;
+        else y+=krok;
+        kierunek=(kierunek+1)%4;
+        if (kierunek==0 || kierunek==2) krok++;
+        odcień=(odcień+50)%o->max;
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 32. Generuj obraz z nakładającymi się kołami różnych rozmiarów
+/*
+void generuj_kola(obraz* o, int szer, int wysokosc, int ilosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    // Tło
+    for (int i=0; i<o->wys; i++)
+        for (int j=0; j<o->szer; j++)
+            o->tab[j][i]=0;
+    srand(time(NULL));
+    for (int p=0; p<ilosc; p++) {
+        int x=rand()%szer;
+        int y=rand()%wysokosc;
+        int r=rand()%20+10;
+        int kolor=rand()%o->max;
+        for (int i=-r; i<=r; i++) {
+            for (int j=-r; j<=r; j++) {
+                int xx=x+j, yy=y+i;
+                if (xx>=0 && xx<szer && yy>=0 && yy<wysokosc) {
+                    if (i*i + j*j <= r*r)
+                        o->tab[xx][yy]=kolor;
+                }
+            }
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 33. Generuj obraz z gradientem od góry do dołu z kolorami
+/*
+void generuj_gradient_kolory(obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    for (int i=0; i<o->wys; i++) {
+        int odcień = (i * o->max) / o->wys;
+        for (int j=0; j<o->szer; j++) {
+            o->tab[j][i]=odcień; // symulacja
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 34. Generuj obraz z losowymi liniami
+/*
+void generuj_linie_losowe(obraz* o, int szer, int wysokosc, int ilosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    // Tło
+    for (int i=0; i<o->wys; i++)
+        for (int j=0; j<o->szer; j++)
+            o->tab[j][i]=o->max/4;
+    srand(time(NULL));
+    for (int p=0; p<ilosc; p++) {
+        int x1=rand()%szer;
+        int y1=rand()%wysokosc;
+        int x2=rand()%szer;
+        int y2=rand()%wysokosc;
+        int kolor=rand()%o->max;
+        int dx=x2 - x1;
+        int dy=y2 - y1;
+        int steps=abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+        for (int i=0; i<=steps; i++) {
+            int x=x1 + i*dx/steps;
+            int y=y1 + i*dy/steps;
+            o->tab[x][y]=kolor;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+// 35. Generuj obraz z gradientem od środka do brzegu (odcienie szarości)
+ /*
+void generuj_gradient_srodek(brzegu, obraz* o, int szer, int wysokosc) {
+    o->szer=szer; o->wys=wysokosc; strcpy(o->zn,"P2"); o->max=255; o->tab=NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji
+"); return; }
+    int srodek_x=szer/2;
+    int srodek_y=wysokosc/2;
+    int max_r=(szer>szer? szer:wysokosc)/2;
+    for (int i=0; i<o->wys; i++) {
+        for (int j=0; j<o->szer; j++) {
+            int dx=j-srodek_x;
+            int dy=i-srodek_y;
+            int promien=(int)sqrt(dx*dx+dy*dy);
+            int odcień=(promien * o->max)/max_r;
+            if (promien<=max_r)
+                o->tab[j][i]=odcień;
+            else
+                o->tab[j][i]=0;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+
+ /*
+void generuj_gradient_poziomy_biale_czarne(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji gradientu poziomego "); return; }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int odcień = (j * o->max) / (o->szer - 1); // od białego do czarnego od lewej do prawej
+            o->tab[j][i] = o->max - odcień; // od biały (255) do czarny (0)
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+/* 2. Gradient pionowy od białego do czarnego */
+ /*
+void generuj_gradient_pionowy_biale_czarne(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji gradientu pionowego "); return; }
+    for (int i = 0; i < o->wys; i++) {
+        int odcień = (i * o->max) / (o->wys - 1); // od białego do czarnego od góry do dołu
+        for (int j = 0; j < o->szer; j++) {
+            o->tab[j][i] = o->max - odcień; // od biały do czarny
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+/* 3. Gradient diagonalny od białego do czarnego od lewego górnego do prawego dolnego */
+ /*
+void generuj_gradient_diagonalny_biale_czarne(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji gradientu diagonalnego "); return; }
+    int max_r = (szer < wysokosc ? szer : wysokosc);
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int dx = j;
+            int dy = i;
+            int promien = (int)sqrt(dx*dx + dy*dy);
+            int odcień = (promien * o->max) / max_r; // od białego do czarnego wzdłuż diagonali
+            if (odcień > o->max) odcień = o->max;
+            o->tab[j][i] = o->max - odcień;
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+/* 4. Gradient od środka do brzegu (od białego do czarnego) */
+ /*
+void generuj_gradient_srodek_biale_czarne(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji gradientu środka "); return; }
+    int srodek_x = szer / 2;
+    int srodek_y = wysokosc / 2;
+    int max_r = (szer > wysokosc ? szer : wysokosc) / 2;
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int dx = j - srodek_x;
+            int dy = i - srodek_y;
+            int promien = (int)sqrt(dx*dx + dy*dy);
+            int odcień = (promien * o->max) / max_r;
+            if (promien > max_r) odcień = o->max;
+            o->tab[j][i] = o->max - odcień; // od środka do brzegu
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+/* 5. Gradient od prawej do lewej (od białego do czarnego) */
+ /*
+void generuj_gradient_odwrotny_biale_czarne(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji gradientu odwrotnego "); return; }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int odcień = (j * o->max) / (o->szer - 1);
+            o->tab[j][i] = odcień; // od czarnego (0) do białego (255) od prawej do lewej
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+*/
+
+/* 6. Gradient od dołu do góry (od białego do czarnego) */
+ /*
+void generuj_gradient_od_dolu_biale_czarne(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) { printf("Błąd alokacji gradientu od dołu "); return; }
+    for (int i = 0; i < o->wys; i++) {
+        int odcień = (i * o->max) / (o->wys - 1);
+        for (int j = 0; j < o->szer; j++) {
+            o->tab[j][i] = o->max - odcień; // od białego u góry do czarnego na dole
+        }
+    }
+    dodaj_obraz_do_bazy(baza, *o);
+}
+
+// Skraca obraz od dołu o x pasków
+/*
+void skracaj_od_dolu(obraz* o, int paski) {
+    int nowa_wys = o->wys / paski;
+    int** tmp = malloc(o->szer * sizeof(int*));
+    for (int i = 0; i < o->szer; i++) {
+        tmp[i] = malloc(nowa_wys * sizeof(int));
+        for (int j = 0; j < nowa_wys; j++) {
+            tmp[i][j] = o->tab[i][j]; // kopiuj od góry do nowej wysokości
+        }
+    }
+    zwolnij_obraz(o);
+    o->wys = nowa_wys;
+    o->tab = tmp;
+}
+*/
+
+// Skraca obraz od góry o x pasków
+/*
+void skracaj_od_gory(obraz* o, int paski) {
+    int nowa_wys = o->wys / paski;
+    int** tmp = malloc(o->szer * sizeof(int*));
+    for (int i = 0; i < o->szer; i++) {
+        tmp[i] = malloc(nowa_wys * sizeof(int));
+        for (int j = 0; j < nowa_wys; j++) {
+            tmp[i][j] = o->tab[i][j + (o->wys - nowa_wys)]; // pomijanie od góry
+        }
+    }
+    zwolnij_obraz(o);
+    o->wys = nowa_wys;
+    o->tab = tmp;
+}
+*/
+
+// Skraca obraz z lewej strony o x pasków
+/*
+void skracaj_z_lewej(obraz* o, int paski) {
+    int nowa_szer = o->szer / paski;
+    int** tmp = malloc(nowa_szer * sizeof(int*));
+    for (int i = 0; i < nowa_szer; i++) {
+        tmp[i] = malloc(o->wys * sizeof(int));
+        for (int j = 0; j < o->wys; j++) {
+            tmp[i][j] = o->tab[i + (o->szer - nowa_szer)][j]; // pomijanie od lewej
+        }
+    }
+    zwolnij_obraz(o);
+    o->szer = nowa_szer;
+    o->tab = tmp;
+}
+*/
+
+// Skraca obraz z prawej strony o x pasków
+/*
+void skracaj_z_prawej(obraz* o, int paski) {
+    int nowa_szer = o->szer / paski;
+    int** tmp = malloc(nowa_szer * sizeof(int*));
+    for (int i = 0; i < nowa_szer; i++) {
+        tmp[i] = malloc(o->wys * sizeof(int));
+        for (int j = 0; j < o->wys; j++) {
+            tmp[i][j] = o->tab[i][j]; // kopiuj od lewej, pomijając od prawej
+        }
+    }
+    zwolnij_obraz(o);
+    o->szer = nowa_szer;
+    o->tab = tmp;
+}
+/*
+void generuj_przekatne_biale_czarne(obraz* o, int szer, int wysokosc) {
+    o->szer = szer;
+    o->wys = wysokosc;
+    strcpy(o->zn, "P2");
+    o->max = 255;
+    o->tab = NULL;
+    if (!alokuj_tablice(o)) {
+        printf("Błąd alokacji pamięci do przekątnych ");
+        return;
+    }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            if (i == j || i + j == o->szer - 1) {
+                o->tab[j][i] = o->max; // przekątne na biało
+            } else {
+                o->tab[j][i] = 0; // reszta czarna
+            }
+        }
+    }
+}
+*/
